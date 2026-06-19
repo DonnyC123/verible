@@ -133,6 +133,7 @@ static bool IsSeparatorComment(const TokenPartitionTree &partition) {
 
 static bool BlankLinesBreakGroups(AlignmentGroupBoundary b) {
   return b == AlignmentGroupBoundary::kBlankLines ||
+         b == AlignmentGroupBoundary::kDoubleBlankLines ||
          b == AlignmentGroupBoundary::kBlankLinesAndSeparatorComments;
 }
 
@@ -276,6 +277,22 @@ class VerilogColumnSchemaScanner : public ColumnSchemaScanner {
       : style_(style) {}
 
  protected:
+  // If compact dimensions are enabled, reserve a single flush-left column for
+  // the whole dimension node (optionally under `parent`) and return true.
+  // Otherwise return false and let the caller run its existing per-context
+  // column scheme. Only call this from dimension-handling cases; it applies to
+  // both packed and unpacked dimensions.
+  bool TryReserveCompactDimension(const verible::SyntaxTreeNode &node,
+                                  verible::ColumnPositionTree *parent = nullptr) {
+    if (!style_.compact_dimensions) return false;
+    if (parent != nullptr) {
+      ReserveNewColumn(parent, node, FlushLeft);
+    } else {
+      ReserveNewColumn(node, FlushLeft);
+    }
+    return true;
+  }
+
   const FormatStyle &style_;
 };
 
@@ -411,6 +428,9 @@ class PortDeclarationColumnSchemaScanner : public VerilogColumnSchemaScanner {
       }
       case NodeEnum::kDimensionRange:
       case NodeEnum::kDimensionSlice: {
+        if (TryReserveCompactDimension(node, current_dimensions_group_)) {
+          return;
+        }
         CHECK_NOTNULL(current_dimensions_group_);
         CHECK_EQ(node.size(), 5);
 
@@ -436,6 +456,9 @@ class PortDeclarationColumnSchemaScanner : public VerilogColumnSchemaScanner {
       }
       case NodeEnum::kDimensionScalar:
       case NodeEnum::kDimensionAssociativeType: {
+        if (TryReserveCompactDimension(node, current_dimensions_group_)) {
+          return;
+        }
         CHECK_NOTNULL(current_dimensions_group_);
         CHECK_EQ(node.size(), 3);
 
@@ -627,6 +650,7 @@ enum class AlignableSyntaxSubtype {
   kNamedActualParameters,
   kNamedActualPorts,
   kParameterDeclaration,
+  kModuleParameterDeclaration,
   kPortDeclaration,
   kStructUnionMember,
   kDataDeclaration,  // net/variable declarations
@@ -677,6 +701,12 @@ static std::vector<TaggedTokenPartitionRange> GetConsecutiveModuleItemGroups(
         if (node.MatchesTag(NodeEnum::kContinuousAssignmentStatement)) {
           return AlignClassify(AlignmentGroupAction::kMatch,
                                AlignableSyntaxSubtype::kContinuousAssignment);
+        }
+        // Align module-body parameter/localparam declarations.
+        if (node.MatchesTag(NodeEnum::kParamDeclaration)) {
+          return AlignClassify(
+              AlignmentGroupAction::kMatch,
+              AlignableSyntaxSubtype::kModuleParameterDeclaration);
         }
         return AlignClassify(AlignmentGroupAction::kNoMatch);
       });
@@ -803,7 +833,25 @@ class DataDeclarationColumnSchemaScanner : public VerilogColumnSchemaScanner {
         }
         break;
       }
+      case NodeEnum::kUnpackedDimensions: {
+        if (style_.compact_dimensions) {
+          // Reserve a group column for the unpacked dimension list with one
+          // space before the first dimension; the dimensions nest under it so
+          // they align per-column across rows (a wider dimension elsewhere
+          // justifies a space) while staying tight between brackets. The
+          // trailing ';' gets its own column (see Visit(leaf)) so it does not
+          // pollute the per-dimension widths.
+          static const verible::AlignmentColumnProperties single_left_border(
+              true, 1);
+          current_dimensions_group_ = ReserveNewColumn(node, single_left_border);
+          TreeContextPathVisitor::Visit(node);
+          current_dimensions_group_ = nullptr;
+          return;
+        }
+        break;
+      }
       case NodeEnum::kDimensionScalar: {
+        if (TryReserveCompactDimension(node, current_dimensions_group_)) return;
         CHECK_EQ(node.size(), 3);
         auto *column = ABSL_DIE_IF_NULL(ReserveNewColumn(node, FlushLeft));
 
@@ -813,6 +861,7 @@ class DataDeclarationColumnSchemaScanner : public VerilogColumnSchemaScanner {
         return;
       }
       case NodeEnum::kDimensionRange: {
+        if (TryReserveCompactDimension(node, current_dimensions_group_)) return;
         CHECK_EQ(node.size(), 5);
         auto *column = ABSL_DIE_IF_NULL(ReserveNewColumn(node, FlushRight));
 
@@ -882,6 +931,21 @@ class DataDeclarationColumnSchemaScanner : public VerilogColumnSchemaScanner {
       // Treat "[...]" (scalar) as 3 columns.
       // TODO(b/70310743): Treat the ... as a multi-column cell w.r.t.
       // the 5-column range format.
+      case ';':
+        // With compact dimensions, give the trailing ';' its own column so it
+        // does not get absorbed into the last unpacked-dimension cell. That
+        // absorption otherwise pollutes the per-dimension column widths when
+        // declarations have differing dimension counts (the ';' lands in a
+        // different group-child column per row), injecting a spurious space.
+        // Mark it as a delimiter so it flushes immediately after each row's own
+        // content instead of being padded past unused trailing dimension
+        // columns (which would leave "[12]   ;").
+        if (style_.compact_dimensions) {
+          verible::AlignmentColumnProperties semicolon_prop(/*flush_left=*/true);
+          semicolon_prop.contains_delimiter = true;
+          ReserveNewColumn(leaf, semicolon_prop);
+        }
+        break;
       default:
         break;
     }
@@ -901,6 +965,10 @@ class DataDeclarationColumnSchemaScanner : public VerilogColumnSchemaScanner {
   // Set this to force the next syntax tree node/leaf to start a new column.
   // This is useful for aligning after punctation marks.
   bool new_column_after_open_bracket_ = false;
+
+  // In compact mode, the group column reserved for an unpacked dimension list;
+  // individual dimensions are nested under it. Null otherwise.
+  verible::ColumnPositionTree *current_dimensions_group_ = nullptr;
 };
 
 // This class marks up token-subranges in class member variable (data
@@ -932,7 +1000,22 @@ class ClassPropertyColumnSchemaScanner : public VerilogColumnSchemaScanner {
         ReserveNewColumn(node, FlushLeft);
         break;
       }
+      case NodeEnum::kUnpackedDimensions: {
+        // See the DataDeclaration scanner: one space before the first dimension,
+        // dimensions nested under the group for per-column alignment with tight
+        // brackets, trailing ';' in its own column.
+        if (style_.compact_dimensions) {
+          static const verible::AlignmentColumnProperties single_left_border(
+              true, 1);
+          current_dimensions_group_ = ReserveNewColumn(node, single_left_border);
+          TreeContextPathVisitor::Visit(node);
+          current_dimensions_group_ = nullptr;
+          return;
+        }
+        break;
+      }
       case NodeEnum::kDimensionScalar: {
+        if (TryReserveCompactDimension(node, current_dimensions_group_)) return;
         CHECK_EQ(node.size(), 3);
         auto *column = ABSL_DIE_IF_NULL(ReserveNewColumn(node, FlushLeft));
 
@@ -942,6 +1025,7 @@ class ClassPropertyColumnSchemaScanner : public VerilogColumnSchemaScanner {
         return;
       }
       case NodeEnum::kDimensionRange: {
+        if (TryReserveCompactDimension(node, current_dimensions_group_)) return;
         CHECK_EQ(node.size(), 5);
         auto *column = ABSL_DIE_IF_NULL(ReserveNewColumn(node, FlushLeft));
 
@@ -972,11 +1056,26 @@ class ClassPropertyColumnSchemaScanner : public VerilogColumnSchemaScanner {
       case '=':
         ReserveNewColumn(leaf, FlushLeft);
         break;
+      case ';':
+        // See DataDeclaration scanner: give the trailing ';' its own delimiter
+        // column under compact dimensions so it does not pollute per-dimension
+        // column widths nor get padded past unused trailing dimension columns.
+        if (style_.compact_dimensions) {
+          verible::AlignmentColumnProperties semicolon_prop(/*flush_left=*/true);
+          semicolon_prop.contains_delimiter = true;
+          ReserveNewColumn(leaf, semicolon_prop);
+        }
+        break;
       default:
         break;
     }
     VLOG(2) << __FUNCTION__ << ", leaving leaf: " << leaf.get();
   }
+
+ private:
+  // In compact mode, the group column reserved for an unpacked dimension list;
+  // individual dimensions are nested under it. Null otherwise.
+  verible::ColumnPositionTree *current_dimensions_group_ = nullptr;
 };
 
 // This class marks up token-subranges in formal parameter declarations for
@@ -1091,7 +1190,12 @@ class ParameterDeclarationColumnSchemaScanner
             !Context().IsInside(NodeEnum::kActualParameterList)) {
           // FlushLeft vs. Right doesn't matter, this is a single character.
           ReserveNewColumn(leaf, FlushLeft);
-          new_column_after_open_bracket_ = true;
+          // For compact dimensions, keep the dimension tokens contiguous and
+          // flush left (slack accrues after ']'). The default behavior is
+          // unaffected.
+          if (!style_.compact_dimensions) {
+            new_column_after_open_bracket_ = true;
+          }
         }
         break;
       }
@@ -1099,8 +1203,12 @@ class ParameterDeclarationColumnSchemaScanner
         if (verilog::analysis::ContextIsInsideDeclarationDimensions(
                 Context()) &&
             !Context().IsInside(NodeEnum::kActualParameterList)) {
-          // FlushLeft vs. Right doesn't matter, this is a single character.
-          ReserveNewColumn(leaf, FlushLeft);
+          // For compact dimensions, don't reserve a column for ']' so the whole
+          // '[...]' stays in a single flush-left cell.
+          if (!style_.compact_dimensions) {
+            // FlushLeft vs. Right doesn't matter, this is a single character.
+            ReserveNewColumn(leaf, FlushLeft);
+          }
         }
         break;
       }
@@ -1450,6 +1558,11 @@ static const AlignmentHandlerMapType &AlignmentHandlerLibrary() {
             ParameterDeclarationColumnSchemaScanner>(non_tree_column_scanner),
         function_from_pointer_to_member(
             &FormatStyle::formal_parameters_alignment)}},
+      {AlignableSyntaxSubtype::kModuleParameterDeclaration,
+       {UnstyledAlignmentCellScannerGenerator<
+            ParameterDeclarationColumnSchemaScanner>(non_tree_column_scanner),
+        function_from_pointer_to_member(
+            &FormatStyle::parameter_declarations_alignment)}},
       {AlignableSyntaxSubtype::kPortDeclaration,
        {UnstyledAlignmentCellScannerGenerator<
             PortDeclarationColumnSchemaScanner>(non_tree_column_scanner),
@@ -1578,8 +1691,13 @@ ExtractAlignablePartitionGroupsWithBoundary(
   }
   // Pre-split at blank lines, then apply grouping to each sub-range.
   std::vector<AlignablePartitionGroup> all_groups;
+  const int min_blank_lines =
+      (vstyle.alignment_group_boundary ==
+       AlignmentGroupBoundary::kDoubleBlankLines)
+          ? 2
+          : 1;
   const auto sub_ranges =
-      verible::GetSubpartitionsBetweenBlankLines(full_range);
+      verible::GetSubpartitionsBetweenBlankLines(full_range, min_blank_lines);
   for (const auto &sub_range : sub_ranges) {
     auto groups = ExtractAlignablePartitionGroups(
         group_extractor, ignore_group_predicate, sub_range, vstyle);
@@ -1677,6 +1795,7 @@ void TabularAlignTokenPartitions(const FormatStyle &style,
           {NodeEnum::kPortActualList, &AlignActualNamedPorts},
           {NodeEnum::kModuleItemList, &AlignModuleItems},
           {NodeEnum::kGenerateItemList, &AlignModuleItems},
+          {NodeEnum::kPackageItemList, &AlignModuleItems},
           {NodeEnum::kFormalParameterList, &AlignParameterDeclarations},
           {NodeEnum::kClassItems, &AlignClassItems},
           // various case-like constructs:

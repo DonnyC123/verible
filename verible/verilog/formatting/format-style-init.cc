@@ -40,6 +40,7 @@ AlignmentGroupBoundaryNameMap() {
       kAlignmentGroupBoundaryNameMap({
           {"none", AlignmentGroupBoundary::kNone},
           {"blank-lines", AlignmentGroupBoundary::kBlankLines},
+          {"double-blank-lines", AlignmentGroupBoundary::kDoubleBlankLines},
           {"separator-comments", AlignmentGroupBoundary::kSeparatorComments},
           {"blank-lines-and-separator-comments",
            AlignmentGroupBoundary::kBlankLinesAndSeparatorComments},
@@ -127,6 +128,10 @@ ABSL_FLAG(AlignmentPolicy, assignment_statement_alignment,
 ABSL_FLAG(AlignmentPolicy, enum_assignment_statement_alignment,
           AlignmentPolicy::kInferUserIntent,
           "Format assignments with enums: {align,flush-left,preserve,infer}");
+ABSL_FLAG(AlignmentPolicy, parameter_declarations_alignment,
+          AlignmentPolicy::kInferUserIntent,
+          "Format parameter/localparam declarations: "
+          "{align,flush-left,preserve,infer}");
 
 ABSL_FLAG(bool, compact_indexing_and_selections, true,
           "Use compact binary expressions inside indexing / bit selection "
@@ -138,8 +143,8 @@ ABSL_FLAG(bool, wrap_end_else_clauses, false,
 ABSL_FLAG(AlignmentGroupBoundary, alignment_group_boundary,
           AlignmentGroupBoundary::kNone,
           "Control what breaks alignment groups for module items, statements, "
-          "and class items: {none,blank-lines,separator-comments,"
-          "blank-lines-and-separator-comments}");
+          "and class items: {none,blank-lines,double-blank-lines,"
+          "separator-comments,blank-lines-and-separator-comments}");
 
 ABSL_FLAG(bool, port_declarations_right_align_packed_dimensions, false,
           "If true, packed dimensions in contexts with enabled alignment are "
@@ -148,6 +153,18 @@ ABSL_FLAG(bool, port_declarations_right_align_packed_dimensions, false,
 ABSL_FLAG(bool, port_declarations_right_align_unpacked_dimensions, false,
           "If true, unpacked dimensions in contexts with enabled alignment are "
           "aligned to the right.");
+
+ABSL_FLAG(bool, compact_dimensions, false,
+          "If true, dimensions (both packed and unpacked) are kept compact (no "
+          "padding inside the brackets) and alignment slack is placed after the "
+          "closing bracket. Applies to port, net/data/variable, formal "
+          "parameter, and class member declarations.");
+
+// Deprecated alias for --compact_dimensions. Originally this option only
+// affected packed dimensions; it now covers unpacked dimensions too. Kept so
+// existing invocations keep working; if set, it enables --compact_dimensions.
+ABSL_FLAG(bool, compact_packed_dimensions, false,
+          "Deprecated alias for --compact_dimensions.");
 
 // -- Deprecated flags. These were typos. Remove after 2022-01-01
 ABSL_RETIRED_FLAG(
@@ -180,11 +197,15 @@ void InitializeFromFlags(FormatStyle *style) {
   STYLE_FROM_FLAG(enum_assignment_statement_alignment);
   STYLE_FROM_FLAG(formal_parameters_indentation);
   STYLE_FROM_FLAG(formal_parameters_alignment);
+  STYLE_FROM_FLAG(parameter_declarations_alignment);
   STYLE_FROM_FLAG(class_member_variable_alignment);
   STYLE_FROM_FLAG(case_items_alignment);
   STYLE_FROM_FLAG(distribution_items_alignment);
   STYLE_FROM_FLAG(port_declarations_right_align_packed_dimensions);
   STYLE_FROM_FLAG(port_declarations_right_align_unpacked_dimensions);
+  // compact_dimensions, honoring the deprecated compact_packed_dimensions alias.
+  style->compact_dimensions = absl::GetFlag(FLAGS_compact_dimensions) ||
+                              absl::GetFlag(FLAGS_compact_packed_dimensions);
   STYLE_FROM_FLAG(try_wrap_long_lines);
   STYLE_FROM_FLAG(expand_coverpoints);
   STYLE_FROM_FLAG(compact_indexing_and_selections);

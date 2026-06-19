@@ -181,8 +181,12 @@ std::ostream &operator<<(std::ostream &stream,
 class BlankLineSeparatorDetector {
  public:
   // 'bounds' range must not be empty.
-  explicit BlankLineSeparatorDetector(const TokenPartitionRange &bounds)
-      : previous_end_(bounds.front()
+  // 'min_blank_lines' is the minimum number of blank lines required to break
+  // (1 = current behavior, i.e. any single blank line breaks).
+  explicit BlankLineSeparatorDetector(const TokenPartitionRange &bounds,
+                                      int min_blank_lines = 1)
+      : min_blank_lines_(min_blank_lines),
+        previous_end_(bounds.front()
                           .Value()
                           .TokensRange()
                           .front()
@@ -195,13 +199,17 @@ class BlankLineSeparatorDetector {
     const auto begin = range.front().token->text().begin();
     const auto end = range.back().token->text().end();
     const auto gap = make_string_view_range(previous_end_, begin);
-    // A blank line between partitions contains 2+ newlines.
-    const bool new_bound = std::count(gap.begin(), gap.end(), '\n') >= 2;
+    // A gap with N blank lines contains N+1 newlines.
+    const bool new_bound =
+        std::count(gap.begin(), gap.end(), '\n') >= min_blank_lines_ + 1;
     previous_end_ = end;
     return new_bound;
   }
 
  private:
+  // Minimum number of blank lines required to break an alignment group.
+  int min_blank_lines_;
+
   // Keeps track of the end of the previous partition, which is the start
   // of each inter-partition gap (string_view).
   std::string_view::const_iterator previous_end_;
@@ -209,7 +217,8 @@ class BlankLineSeparatorDetector {
 
 // Subdivides the 'bounds' range into sub-ranges broken up by blank lines.
 static std::vector<TokenPartitionIterator>
-PartitionTokenPartitionRangesAtBlankLines(const TokenPartitionRange &bounds) {
+PartitionTokenPartitionRangesAtBlankLines(const TokenPartitionRange &bounds,
+                                          int min_blank_lines) {
   VLOG(2) << __FUNCTION__;
   std::vector<TokenPartitionIterator> subpartitions;
   if (bounds.empty()) return subpartitions;
@@ -218,7 +227,7 @@ PartitionTokenPartitionRangesAtBlankLines(const TokenPartitionRange &bounds) {
   // the inter-token-range text, looking for blank line.
   verible::find_all(bounds.begin(), bounds.end(),
                     std::back_inserter(subpartitions),
-                    BlankLineSeparatorDetector(bounds));
+                    BlankLineSeparatorDetector(bounds, min_blank_lines));
   subpartitions.push_back(bounds.end());
   VLOG(2) << "end of " << __FUNCTION__
           << ", boundaries: " << subpartitions.size();
@@ -226,12 +235,13 @@ PartitionTokenPartitionRangesAtBlankLines(const TokenPartitionRange &bounds) {
 }
 
 std::vector<TokenPartitionRange> GetSubpartitionsBetweenBlankLines(
-    const TokenPartitionRange &outer_partition_bounds) {
+    const TokenPartitionRange &outer_partition_bounds, int min_blank_lines) {
   VLOG(2) << __FUNCTION__;
   std::vector<TokenPartitionRange> result;
   {
     const std::vector<TokenPartitionIterator> subpartitions_bounds(
-        PartitionTokenPartitionRangesAtBlankLines(outer_partition_bounds));
+        PartitionTokenPartitionRangesAtBlankLines(outer_partition_bounds,
+                                                  min_blank_lines));
     CHECK_GE(subpartitions_bounds.size(), 2);
     result.reserve(subpartitions_bounds.size());
 

@@ -1332,6 +1332,55 @@ TEST_F(GetSubpartitionsWithBlanksTest, WithBlanks) {
                   TokenPartitionRange(range.begin() + 3, range.begin() + 4)));
 }
 
+// Explicit min_blank_lines=1 reproduces the default single-blank-line behavior:
+// each single blank line (2 newlines in the gap) splits.
+TEST_F(GetSubpartitionsWithBlanksTest, MinBlankLinesOneSplitsOnSingleBlank) {
+  const TokenPartitionRange range(partition_.Children().begin(),
+                                  partition_.Children().end());
+  const auto partition_ranges =
+      GetSubpartitionsBetweenBlankLines(range, /*min_blank_lines=*/1);
+  EXPECT_THAT(
+      partition_ranges,
+      ElementsAre(TokenPartitionRange(range.begin(), range.begin() + 1),
+                  TokenPartitionRange(range.begin() + 1, range.begin() + 3),
+                  TokenPartitionRange(range.begin() + 3, range.begin() + 4)));
+}
+
+// With min_blank_lines=2, single blank lines (2 newlines in the gap) do NOT
+// split: the entire range stays as a single sub-range.
+TEST_F(GetSubpartitionsWithBlanksTest, MinBlankLinesTwoDoesNotSplitSingleBlank) {
+  const TokenPartitionRange range(partition_.Children().begin(),
+                                  partition_.Children().end());
+  const auto partition_ranges =
+      GetSubpartitionsBetweenBlankLines(range, /*min_blank_lines=*/2);
+  EXPECT_THAT(partition_ranges,
+              ElementsAre(TokenPartitionRange(range.begin(), range.end())));
+}
+
+// Fixture whose partitions are separated by DOUBLE blank lines (3 newlines in
+// the gap), so the min_blank_lines=2 threshold splits.
+class GetSubpartitionsWithDoubleBlanksTest
+    : public GetSubpartitionsBetweenBlankLinesTest {
+ public:
+  GetSubpartitionsWithDoubleBlanksTest()
+      : GetSubpartitionsBetweenBlankLinesTest(
+            "one two\n\n\nthree four five seven\n\n\nsix eight") {}
+};
+
+// With min_blank_lines=2, double blank lines (3 newlines in the gap) DO split,
+// mirroring the single-blank-line behavior of the default threshold.
+TEST_F(GetSubpartitionsWithDoubleBlanksTest, MinBlankLinesTwoSplitsOnDouble) {
+  const TokenPartitionRange range(partition_.Children().begin(),
+                                  partition_.Children().end());
+  const auto partition_ranges =
+      GetSubpartitionsBetweenBlankLines(range, /*min_blank_lines=*/2);
+  EXPECT_THAT(
+      partition_ranges,
+      ElementsAre(TokenPartitionRange(range.begin(), range.begin() + 1),
+                  TokenPartitionRange(range.begin() + 1, range.begin() + 3),
+                  TokenPartitionRange(range.begin() + 3, range.begin() + 4)));
+}
+
 class IndentButPreserveOtherSpacingTest : public TokenPartitionTreeTestFixture {
 };
 

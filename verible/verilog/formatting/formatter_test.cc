@@ -18379,6 +18379,659 @@ TEST(FormatterEndToEndTest, PortDeclarationDimensionsAlignmentTest) {
   }
 }
 
+// Exercises the `compact_dimensions` style option, which keeps each dimension
+// (both packed and unpacked) compact (`[7:0]`, `[4]`) and places alignment
+// slack after the closing bracket, instead of right-justifying the value inside
+// the brackets (`[ 7:0]`, `[  4]`).  For every context, the non-compact
+// (default) output must match the existing per-context behavior byte-for-byte.
+struct CompactDimensionsTestCase {
+  std::string_view input;
+  std::string_view expected_noncompact;  // compact_dimensions = false
+  std::string_view expected_compact;     // compact_dimensions = true
+};
+
+static void RunCompactDimensionsTest(
+    const CompactDimensionsTestCase &test_case,
+    const FormatStyle &base_style) {
+  for (const bool compact : {false, true}) {
+    FormatStyle style = base_style;
+    style.compact_dimensions = compact;
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), compact ? test_case.expected_compact
+                                    : test_case.expected_noncompact)
+        << "code:\n"
+        << test_case.input
+        << "\ncompact_dimensions=" << (compact ? "true" : "false");
+  }
+}
+
+// Net/data/variable declarations (module body).
+static constexpr CompactDimensionsTestCase
+    kCompactDimensionsDataDeclarationCases[] = {
+        {
+            "module m;\n"
+            "logic clk;\n"
+            "logic [31:0] data;\n"
+            "logic [7:0] addr;\n"
+            "logic [2:0][31:0] cube;\n"
+            "logic [16] sc;\n"
+            "endmodule\n",
+            // non-compact (current default): value flushed right inside [].
+            "module m;\n"
+            "  logic              clk;\n"
+            "  logic [31:0]       data;\n"
+            "  logic [ 7:0]       addr;\n"
+            "  logic [ 2:0][31:0] cube;\n"
+            "  logic [  16]       sc;\n"
+            "endmodule\n",
+            // compact: each [...] stays compact, slack after ].
+            "module m;\n"
+            "  logic              clk;\n"
+            "  logic [31:0]       data;\n"
+            "  logic [7:0]        addr;\n"
+            "  logic [2:0] [31:0] cube;\n"
+            "  logic [16]         sc;\n"
+            "endmodule\n",
+        },
+        // Unpacked dimensions (after the identifier) are compacted too.
+        {
+            "module m;\n"
+            "logic clk;\n"
+            "logic [7:0] a [4];\n"
+            "logic [7:0] b [128];\n"
+            "logic [7:0] c;\n"
+            "endmodule\n",
+            "module m;\n"
+            "  logic       clk;\n"
+            "  logic [7:0] a   [  4];\n"
+            "  logic [7:0] b   [128];\n"
+            "  logic [7:0] c;\n"
+            "endmodule\n",
+            "module m;\n"
+            "  logic       clk;\n"
+            "  logic [7:0] a   [4];\n"
+            "  logic [7:0] b   [128];\n"
+            "  logic [7:0] c;\n"
+            "endmodule\n",
+        },
+        // Multiple unpacked dimensions align per-dimension across rows: one
+        // space precedes the first dimension, and the wider first dimension
+        // elsewhere (x's "[12]") justifies the space in z's "[2] [2]". The
+        // trailing ';' flushes immediately after each declaration instead of
+        // being padded past z's extra dimension.
+        {
+            "module m;\n"
+            "logic signed [1:0] x [12];\n"
+            "logic z [2][2];\n"
+            "endmodule\n",
+            "module m;\n"
+            "  logic signed [1:0] x[12];\n"
+            "  logic              z[ 2] [2];\n"
+            "endmodule\n",
+            "module m;\n"
+            "  logic signed [1:0] x [12];\n"
+            "  logic              z [2] [2];\n"
+            "endmodule\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, CompactDimensionsDataDeclarationTest) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.module_net_variable_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kCompactDimensionsDataDeclarationCases) {
+    RunCompactDimensionsTest(test_case, style);
+  }
+}
+
+// Port declarations.
+static constexpr CompactDimensionsTestCase
+    kCompactDimensionsPortCases[] = {
+        {
+            "module m(\n"
+            "input clk,\n"
+            "input [31:0] data,\n"
+            "input [7:0] addr,\n"
+            "input [2:0][31:0] cube,\n"
+            "input [16] sc\n"
+            ");\n"
+            "endmodule\n",
+            "module m (\n"
+            "    input              clk,\n"
+            "    input [31:0]       data,\n"
+            "    input [ 7:0]       addr,\n"
+            "    input [ 2:0][31:0] cube,\n"
+            "    input [  16]       sc\n"
+            ");\n"
+            "endmodule\n",
+            "module m (\n"
+            "    input              clk,\n"
+            "    input [31:0]       data,\n"
+            "    input [7:0]        addr,\n"
+            "    input [2:0] [31:0] cube,\n"
+            "    input [16]         sc\n"
+            ");\n"
+            "endmodule\n",
+        },
+        // Unpacked port dimensions (after the identifier) are compacted too.
+        {
+            "module m(\n"
+            "input logic clk,\n"
+            "input logic [7:0] a [4],\n"
+            "input logic [7:0] b [128],\n"
+            "input logic [7:0] c\n"
+            ");\n"
+            "endmodule\n",
+            "module m (\n"
+            "    input logic       clk,\n"
+            "    input logic [7:0] a  [  4],\n"
+            "    input logic [7:0] b  [128],\n"
+            "    input logic [7:0] c\n"
+            ");\n"
+            "endmodule\n",
+            "module m (\n"
+            "    input logic       clk,\n"
+            "    input logic [7:0] a  [4],\n"
+            "    input logic [7:0] b  [128],\n"
+            "    input logic [7:0] c\n"
+            ");\n"
+            "endmodule\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, CompactDimensionsPortTest) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.port_declarations_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kCompactDimensionsPortCases) {
+    RunCompactDimensionsTest(test_case, style);
+  }
+}
+
+// Class member variables.
+static constexpr CompactDimensionsTestCase
+    kCompactDimensionsClassPropertyCases[] = {
+        {
+            "class c;\n"
+            "logic flag;\n"
+            "logic [31:0] data;\n"
+            "logic [7:0] addr;\n"
+            "logic [2:0][31:0] cube;\n"
+            "logic [16] sc;\n"
+            "endclass\n",
+            "class c;\n"
+            "  logic              flag;\n"
+            "  logic [31:0]       data;\n"
+            "  logic [ 7:0]       addr;\n"
+            "  logic [ 2:0][31:0] cube;\n"
+            "  logic [  16]       sc;\n"
+            "endclass\n",
+            "class c;\n"
+            "  logic              flag;\n"
+            "  logic [31:0]       data;\n"
+            "  logic [7:0]        addr;\n"
+            "  logic [2:0] [31:0] cube;\n"
+            "  logic [16]         sc;\n"
+            "endclass\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, CompactDimensionsClassPropertyTest) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.class_member_variable_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kCompactDimensionsClassPropertyCases) {
+    RunCompactDimensionsTest(test_case, style);
+  }
+}
+
+// Formal parameter declarations (leaf-driven scanner).
+static constexpr CompactDimensionsTestCase
+    kCompactDimensionsParameterCases[] = {
+        {
+            "module m#(\n"
+            "parameter int W = 8,\n"
+            "parameter logic [31:0] A = 0,\n"
+            "parameter logic [7:0] B = 1,\n"
+            "parameter logic [2:0][31:0] C = 0,\n"
+            "parameter logic [16] D = 0\n"
+            ");\n"
+            "endmodule\n",
+            "module m #(\n"
+            "    parameter int                 W = 8,\n"
+            "    parameter logic [31:0 ]       A = 0,\n"
+            "    parameter logic [ 7:0 ]       B = 1,\n"
+            "    parameter logic [ 2:0 ][31:0] C = 0,\n"
+            "    parameter logic [  16]        D = 0\n"
+            ");\n"
+            "endmodule\n",
+            "module m #(\n"
+            "    parameter int                W = 8,\n"
+            "    parameter logic [31:0]       A = 0,\n"
+            "    parameter logic [7:0]        B = 1,\n"
+            "    parameter logic [2:0] [31:0] C = 0,\n"
+            "    parameter logic [16]         D = 0\n"
+            ");\n"
+            "endmodule\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, CompactDimensionsParameterTest) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.formal_parameters_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kCompactDimensionsParameterCases) {
+    RunCompactDimensionsTest(test_case, style);
+  }
+}
+
+// Module-body parameter/localparam declarations are aligned as their own group
+// (separate from net/variable declarations) and respond to compact_dimensions.
+static constexpr CompactDimensionsTestCase
+    kCompactDimensionsModuleBodyParameterCases[] = {
+        {
+            "module m;\n"
+            "parameter int W = 8;\n"
+            "parameter logic [7:0] MASK = 8'hFF;\n"
+            "localparam int NUM = 123;\n"
+            "logic [7:0] a [4];\n"
+            "logic [7:0] b [128];\n"
+            "endmodule\n",
+            "module m;\n"
+            "  parameter  int         W    = 8;\n"
+            "  parameter  logic [7:0] MASK = 8'hFF;\n"
+            "  localparam int         NUM  = 123;\n"
+            "  logic [7:0] a[  4];\n"
+            "  logic [7:0] b[128];\n"
+            "endmodule\n",
+            "module m;\n"
+            "  parameter  int         W    = 8;\n"
+            "  parameter  logic [7:0] MASK = 8'hFF;\n"
+            "  localparam int         NUM  = 123;\n"
+            "  logic [7:0] a [4];\n"
+            "  logic [7:0] b [128];\n"
+            "endmodule\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, CompactDimensionsModuleBodyParameterTest) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.module_net_variable_alignment = AlignmentPolicy::kAlign;
+  style.formal_parameters_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kCompactDimensionsModuleBodyParameterCases) {
+    RunCompactDimensionsTest(test_case, style);
+  }
+}
+
+// Struct/union members have no dimension sub-columns, so the option is a no-op:
+// the output must be identical with the flag on and off.
+static constexpr CompactDimensionsTestCase
+    kCompactDimensionsStructUnionCases[] = {
+        {
+            "module m;\n"
+            "struct packed {\n"
+            "logic flag;\n"
+            "logic [31:0] data;\n"
+            "logic [7:0] addr;\n"
+            "} s;\n"
+            "endmodule\n",
+            "module m;\n"
+            "  struct packed {\n"
+            "    logic        flag;\n"
+            "    logic [31:0] data;\n"
+            "    logic [7:0]  addr;\n"
+            "  } s;\n"
+            "endmodule\n",
+            // Identical to the non-compact output (documents the no-op).
+            "module m;\n"
+            "  struct packed {\n"
+            "    logic        flag;\n"
+            "    logic [31:0] data;\n"
+            "    logic [7:0]  addr;\n"
+            "  } s;\n"
+            "endmodule\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, CompactDimensionsStructUnionNoOpTest) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.struct_union_members_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kCompactDimensionsStructUnionCases) {
+    RunCompactDimensionsTest(test_case, style);
+  }
+}
+
+// --parameter_declarations_alignment tests --------------------------------
+//
+// These exercise the dedicated parameter/localparam declaration alignment
+// group (distinct from the header #(...) formal-parameter group, which stays
+// on formal_parameters_alignment). They cover the spec's acceptance criteria:
+// align/flush-left/preserve/infer policies, package + module bodies, mixed
+// parameter/localparam runs, header isolation, and idempotence.
+
+// align policy: type / name / '=' columns all aligned. Package body, with a
+// type-width difference (int vs logic) so the type column padding is exercised.
+static constexpr FormatterTestCase
+    kParameterDeclarationsAlignPackageCases[] = {
+        {
+            "package median_filter_pkg;\n"
+            "localparam int KERNEL_LEN = 2;\n"
+            "localparam logic PIXEL_W = 1;\n"
+            "endpackage\n",
+            "package median_filter_pkg;\n"
+            "  localparam int   KERNEL_LEN = 2;\n"
+            "  localparam logic PIXEL_W    = 1;\n"
+            "endpackage\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, ParameterDeclarationsAlignPackage) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kParameterDeclarationsAlignPackageCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// align policy: same expectation inside a module body.
+static constexpr FormatterTestCase
+    kParameterDeclarationsAlignModuleBodyCases[] = {
+        {
+            "module m;\n"
+            "localparam int KERNEL_LEN = 2;\n"
+            "localparam logic PIXEL_W = 1;\n"
+            "endmodule\n",
+            "module m;\n"
+            "  localparam int   KERNEL_LEN = 2;\n"
+            "  localparam logic PIXEL_W    = 1;\n"
+            "endmodule\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, ParameterDeclarationsAlignModuleBody) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kParameterDeclarationsAlignModuleBodyCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// align policy, mixed parameter + localparam (3-row group). The keyword itself
+// is NOT padded (they differ in width); alignment starts at the type column, so
+// 'parameter ' (one extra space) and 'localparam' line up their type columns.
+static constexpr FormatterTestCase
+    kParameterDeclarationsAlignMixedKeywordCases[] = {
+        {
+            "package p;\n"
+            "parameter int FOO = 2;\n"
+            "localparam logic BAR = 1;\n"
+            "localparam int BAZ = 3;\n"
+            "endpackage\n",
+            "package p;\n"
+            "  parameter  int   FOO = 2;\n"
+            "  localparam logic BAR = 1;\n"
+            "  localparam int   BAZ = 3;\n"
+            "endpackage\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, ParameterDeclarationsAlignMixedKeyword) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kParameterDeclarationsAlignMixedKeywordCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// flush-left policy: single space between tokens, not aligned.
+static constexpr FormatterTestCase
+    kParameterDeclarationsFlushLeftCases[] = {
+        {
+            "package p;\n"
+            "localparam int   KERNEL_LEN = 2;\n"
+            "localparam logic PIXEL_W    = 1;\n"
+            "endpackage\n",
+            "package p;\n"
+            "  localparam int KERNEL_LEN = 2;\n"
+            "  localparam logic PIXEL_W = 1;\n"
+            "endpackage\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, ParameterDeclarationsFlushLeft) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kFlushLeft;
+  for (const auto &test_case : kParameterDeclarationsFlushLeftCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// preserve policy: input spacing is preserved.
+static constexpr FormatterTestCase
+    kParameterDeclarationsPreserveCases[] = {
+        {
+            "package p;\n"
+            "localparam int   KERNEL_LEN = 2;\n"
+            "localparam logic PIXEL_W    = 1;\n"
+            "endpackage\n",
+            "package p;\n"
+            "  localparam int   KERNEL_LEN = 2;\n"
+            "  localparam logic PIXEL_W    = 1;\n"
+            "endpackage\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, ParameterDeclarationsPreserve) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kPreserve;
+  for (const auto &test_case : kParameterDeclarationsPreserveCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// infer policy over single-spaced input: stays flush-left (no alignment added).
+static constexpr FormatterTestCase
+    kParameterDeclarationsInferCases[] = {
+        {
+            "package p;\n"
+            "localparam int KERNEL_LEN = 2;\n"
+            "localparam logic PIXEL_W = 1;\n"
+            "endpackage\n",
+            "package p;\n"
+            "  localparam int KERNEL_LEN = 2;\n"
+            "  localparam logic PIXEL_W = 1;\n"
+            "endpackage\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, ParameterDeclarationsInferStaysFlushLeft) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kInferUserIntent;
+  for (const auto &test_case : kParameterDeclarationsInferCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// Header isolation: parameter_declarations_alignment=align must NOT align a
+// header #(...) formal-parameter list when formal_parameters_alignment is
+// flush-left. Proves the body flag does not leak into the header group.
+static constexpr FormatterTestCase
+    kParameterDeclarationsHeaderNotAlignedCases[] = {
+        {
+            "module m #(\n"
+            "parameter int W = 8,\n"
+            "parameter logic ABCD = 1\n"
+            ") ();\n"
+            "endmodule\n",
+            "module m #(\n"
+            "    parameter int W = 8,\n"
+            "    parameter logic ABCD = 1\n"
+            ") ();\n"
+            "endmodule\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, ParameterDeclarationsHeaderNotAlignedByBodyFlag) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kAlign;
+  style.formal_parameters_alignment = AlignmentPolicy::kFlushLeft;
+  for (const auto &test_case : kParameterDeclarationsHeaderNotAlignedCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// Header isolation (other direction): formal_parameters_alignment=align still
+// aligns the header even when parameter_declarations_alignment is flush-left.
+// The two flags are independent.
+static constexpr FormatterTestCase
+    kParameterDeclarationsHeaderStillAlignedCases[] = {
+        {
+            "module m #(\n"
+            "parameter int W = 8,\n"
+            "parameter logic ABCD = 1\n"
+            ") ();\n"
+            "endmodule\n",
+            "module m #(\n"
+            "    parameter int   W    = 8,\n"
+            "    parameter logic ABCD = 1\n"
+            ") ();\n"
+            "endmodule\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, ParameterDeclarationsHeaderStillAlignedByFormalFlag) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kFlushLeft;
+  style.formal_parameters_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kParameterDeclarationsHeaderStillAlignedCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// Idempotence: formatting already-aligned output is a no-op.
+TEST(FormatterEndToEndTest, ParameterDeclarationsAlignIdempotent) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.parameter_declarations_alignment = AlignmentPolicy::kAlign;
+  constexpr std::string_view kAlreadyAligned =
+      "package median_filter_pkg;\n"
+      "  localparam int   KERNEL_LEN = 2;\n"
+      "  localparam logic PIXEL_W    = 1;\n"
+      "endpackage\n";
+  std::ostringstream stream;
+  const auto status =
+      FormatVerilog(kAlreadyAligned, "<filename>", style, stream);
+  EXPECT_OK(status) << status.message();
+  EXPECT_EQ(stream.str(), kAlreadyAligned);
+}
+
+// Side effect of registering package bodies for alignment: package net/variable
+// declarations now align under module_net_variable_alignment (they did not
+// before, since kPackageItemList was not a registered alignment handler).
+static constexpr FormatterTestCase
+    kParameterDeclarationsPackageNetVarCases[] = {
+        {
+            "package p;\n"
+            "logic clk;\n"
+            "logic [7:0] data;\n"
+            "endpackage\n",
+            "package p;\n"
+            "  logic clk;\n"
+            "  logic      [7:0] data;\n"
+            "endpackage\n",
+        },
+};
+
+TEST(FormatterEndToEndTest, PackageNetVariableAlignment) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.module_net_variable_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kParameterDeclarationsPackageNetVarCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
 // TODO(fangism): directed tests using style variations
 
 static constexpr FormatterTestCase kNestedFunctionsTestCases40ColumnsLimit[] = {
@@ -19134,6 +19787,94 @@ TEST(FormatterEndToEndTest, AlignmentGroupBoundaryBlankLines) {
   style.wrap_spaces = 4;
   style.alignment_group_boundary = AlignmentGroupBoundary::kBlankLines;
   style.assignment_statement_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kTestCases) {
+    VLOG(1) << "code-to-format:\n" << test_case.input << "<EOF>";
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+TEST(FormatterEndToEndTest, AlignmentGroupBoundaryDoubleBlankLines) {
+  static constexpr FormatterTestCase kTestCases[] = {
+      {// Single blank line: blocks stay in ONE alignment group, so all four
+       // rows share the '=' column (driven by the widest id, "cccccccc").
+       "module m;\n"
+       "localparam int aa = 1;\n"
+       "localparam int bbbb = 2;\n"
+       "\n"
+       "localparam int cccccccc = 3;\n"
+       "localparam int d = 4;\n"
+       "endmodule\n",
+       "module m;\n"
+       "  localparam int aa       = 1;\n"
+       "  localparam int bbbb     = 2;\n"
+       "\n"
+       "  localparam int cccccccc = 3;\n"
+       "  localparam int d        = 4;\n"
+       "endmodule\n"},
+      {// Double blank line: blocks split into TWO independent alignment groups,
+       // each with its own '=' column.
+       "module m;\n"
+       "localparam int aa = 1;\n"
+       "localparam int bbbb = 2;\n"
+       "\n"
+       "\n"
+       "localparam int cccccccc = 3;\n"
+       "localparam int d = 4;\n"
+       "endmodule\n",
+       "module m;\n"
+       "  localparam int aa   = 1;\n"
+       "  localparam int bbbb = 2;\n"
+       "\n"
+       "\n"
+       "  localparam int cccccccc = 3;\n"
+       "  localparam int d        = 4;\n"
+       "endmodule\n"},
+  };
+  FormatStyle style;
+  style.column_limit = 40;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.alignment_group_boundary = AlignmentGroupBoundary::kDoubleBlankLines;
+  style.parameter_declarations_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kTestCases) {
+    VLOG(1) << "code-to-format:\n" << test_case.input << "<EOF>";
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// Regression: with the existing `blank-lines` boundary, a SINGLE blank line
+// still splits the two blocks into separate alignment groups.
+TEST(FormatterEndToEndTest, AlignmentGroupBoundaryBlankLinesSplitsParams) {
+  static constexpr FormatterTestCase kTestCases[] = {
+      {"module m;\n"
+       "localparam int aa = 1;\n"
+       "localparam int bbbb = 2;\n"
+       "\n"
+       "localparam int cccccccc = 3;\n"
+       "localparam int d = 4;\n"
+       "endmodule\n",
+       "module m;\n"
+       "  localparam int aa   = 1;\n"
+       "  localparam int bbbb = 2;\n"
+       "\n"
+       "  localparam int cccccccc = 3;\n"
+       "  localparam int d        = 4;\n"
+       "endmodule\n"},
+  };
+  FormatStyle style;
+  style.column_limit = 40;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.alignment_group_boundary = AlignmentGroupBoundary::kBlankLines;
+  style.parameter_declarations_alignment = AlignmentPolicy::kAlign;
   for (const auto &test_case : kTestCases) {
     VLOG(1) << "code-to-format:\n" << test_case.input << "<EOF>";
     std::ostringstream stream;

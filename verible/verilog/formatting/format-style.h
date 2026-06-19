@@ -32,6 +32,8 @@ enum class AlignmentGroupBoundary {
   kNone,
   // Blank lines break alignment groups.
   kBlankLines,
+  // Two or more consecutive blank lines break alignment groups.
+  kDoubleBlankLines,
   // Separator comment lines (e.g., // ----) break alignment groups.
   kSeparatorComments,
   // Both blank lines and separator comments break alignment groups.
@@ -105,6 +107,11 @@ struct FormatStyle : public verible::BasicFormatStyle {
   // Internal tests assume these are forced to kAlign.
   AlignmentPolicy formal_parameters_alignment = AlignmentPolicy::kAlign;
 
+  // Control how module/package/generate body parameter & localparam
+  // declarations are formatted (distinct from header formal parameters).
+  // Internal tests assume these are forced to kAlign.
+  AlignmentPolicy parameter_declarations_alignment = AlignmentPolicy::kAlign;
+
   // Control how class member variables are formatted.
   // Internal tests assume these are forced to kAlign.
   AlignmentPolicy class_member_variable_alignment = AlignmentPolicy::kAlign;
@@ -119,6 +126,12 @@ struct FormatStyle : public verible::BasicFormatStyle {
 
   bool port_declarations_right_align_packed_dimensions = false;
   bool port_declarations_right_align_unpacked_dimensions = false;
+
+  // If true, dimensions (both packed and unpacked) are kept compact (no padding
+  // inside the brackets) and alignment slack is placed after the closing
+  // bracket. Applies to port, net/data/variable, formal parameter, and class
+  // member declarations.
+  bool compact_dimensions = false;
 
   // Controls what breaks alignment groups for module items, statements,
   // and class items.
@@ -180,6 +193,7 @@ struct FormatStyle : public verible::BasicFormatStyle {
     named_port_alignment = policy;
     module_net_variable_alignment = policy;
     formal_parameters_alignment = policy;
+    parameter_declarations_alignment = policy;
     class_member_variable_alignment = policy;
     case_items_alignment = policy;
     assignment_statement_alignment = policy;

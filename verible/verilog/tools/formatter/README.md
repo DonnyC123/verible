@@ -43,6 +43,12 @@ To pipe from stdin, use '-' as <file>.
       {align,flush-left,preserve,infer}); default: infer;
     --compact_indexing_and_selections (Use compact binary expressions inside
       indexing / bit selection operators); default: true;
+    --compact_dimensions (If true, dimensions (both packed and unpacked) are
+      kept compact (no padding inside the brackets) and alignment slack is placed
+      after the closing bracket. Applies to port, net/data/variable, formal
+      parameter, and class member declarations.); default: false;
+    --compact_packed_dimensions (Deprecated alias for --compact_dimensions.);
+      default: false;
     --distribution_items_alignment (Align distribution items:
       {align,flush-left,preserve,infer}); default: infer;
     --enum_assignment_statement_alignment (Format assignments with enums:
@@ -62,6 +68,8 @@ To pipe from stdin, use '-' as <file>.
       {align,flush-left,preserve,infer}); default: infer;
     --named_port_indentation (Indent named port connections: {indent,wrap});
       default: wrap;
+    --parameter_declarations_alignment (Format parameter/localparam
+      declarations: {align,flush-left,preserve,infer}); default: infer;
     --port_declarations_alignment (Format port declarations:
       {align,flush-left,preserve,infer}); default: infer;
     --port_declarations_indentation (Indent port declarations: {indent,wrap});
@@ -80,8 +88,8 @@ To pipe from stdin, use '-' as <file>.
     --wrap_end_else_clauses (Split end and else keywords into separate lines);
       default: false;
     --alignment_group_boundary (Control what breaks alignment groups for module
-      items, statements, and class items: {none,blank-lines,separator-comments,
-      blank-lines-and-separator-comments}); default: none;
+      items, statements, and class items: {none,blank-lines,double-blank-lines,
+      separator-comments,blank-lines-and-separator-comments}); default: none;
 
   Flags from verilog/tools/formatter/verilog_format.cc:
     --failsafe_success (If true, always exit with 0 status, even if there were
@@ -368,6 +376,9 @@ section boundaries so each sub-section is aligned independently:
 
 *   `none` (default): no additional splitting; the whole section is one group.
 *   `blank-lines`: a blank line starts a new alignment group.
+*   `double-blank-lines`: only two or more consecutive blank lines start a new
+    alignment group; a single blank line keeps adjacent declarations in the
+    same group.
 *   `separator-comments`: a separator comment starts a new alignment group. A
     separator comment is a `//` comment on its own line whose text (after the
     `//`) is four or more consecutive identical characters, e.g. `// ----`,

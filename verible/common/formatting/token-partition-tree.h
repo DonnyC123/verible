@@ -106,8 +106,11 @@ bool AnyPartitionSubRangeIsDisabled(TokenPartitionRange range,
 // Return ranges of subpartitions separated by blank lines.
 // This does not modify the partition, but does return ranges of mutable
 // iterators of partitions.
+// 'min_blank_lines' is the minimum number of consecutive blank lines required
+// to break between subpartitions (1 = current behavior, where any single blank
+// line breaks).
 std::vector<TokenPartitionRange> GetSubpartitionsBetweenBlankLines(
-    const TokenPartitionRange &);
+    const TokenPartitionRange &, int min_blank_lines = 1);
 
 // Transformations (modifying):
 
