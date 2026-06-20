@@ -10,6 +10,36 @@
 freshness: { owner: 'hzeller' reviewed: '2022-08-31' }
 *-->
 
+---
+
+## ⚠️ Note on this fork
+
+This is a personal fork of [chipsalliance/verible](https://github.com/chipsalliance/verible).
+The only difference from upstream is on the `verilog-formatter-alignment` branch,
+where I've been experimenting with some **additional SystemVerilog formatter
+options**. In the spirit of keeping things honest:
+
+- These changes were **largely AI-assisted ("vibe coded")** and should be treated
+  as **experimental**. They have not been reviewed or accepted upstream.
+- They come with new tests (in `formatter_test.cc` and
+  `token-partition-tree_test.cc`), but I have **not** fully validated them against
+  large real-world SystemVerilog codebases. Expect rough edges.
+- Use at your own risk; the canonical, supported tool lives upstream.
+
+The new/experimental formatter options I added:
+
+| Flag | What it does |
+| --- | --- |
+| `--modport_ports_alignment={align,flush-left,preserve,infer}` | Aligns `modport` port lists one-per-line, mirroring module port declarations. |
+| `--parameter_declarations_alignment={align,flush-left,preserve,infer}` | Aligns body `parameter`/`localparam` declarations (distinct from header formal parameters). |
+| `--compact_dimensions` | Keeps `[..]` dimensions compact (no padding inside brackets), placing alignment slack after the closing bracket. (`--compact_packed_dimensions` is a deprecated alias.) |
+| `--indent_module_body` | When `false`, keeps a module/interface/package body item list flush-left at the enclosing unit's indentation instead of indenting one level. |
+| `--alignment_group_boundary=double-blank-lines` | New enum value: only **two or more** consecutive blank lines break an alignment group. |
+
+Design notes for these live in the `spec-*.md` files at the repo root.
+
+---
+
 The Verible project's main mission is to parse SystemVerilog (IEEE 1800-2017)
 (as standardized in the [SV-LRM]) for a wide variety of applications, including
 developer tools.
