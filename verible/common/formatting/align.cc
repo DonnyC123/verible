@@ -1318,9 +1318,9 @@ void TabularAlignTokens(
 
 std::vector<TaggedTokenPartitionRange>
 GetSubpartitionsBetweenBlankLinesSingleTag(
-    const TokenPartitionRange &full_range, int subtype) {
+    const TokenPartitionRange &full_range, int subtype, int min_blank_lines) {
   std::vector<TokenPartitionRange> ranges(
-      GetSubpartitionsBetweenBlankLines(full_range));
+      GetSubpartitionsBetweenBlankLines(full_range, min_blank_lines));
   std::vector<TaggedTokenPartitionRange> result;
   result.reserve(ranges.size());
   for (const auto &range : ranges) {

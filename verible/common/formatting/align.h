@@ -180,10 +180,12 @@ struct TaggedTokenPartitionRange {
 };
 
 // Adapter function for extracting ranges of tokens that represent the same type
-// of group to align (same syntax).
+// of group to align (same syntax). 'min_blank_lines' is the minimum number of
+// consecutive blank lines required to break a group (1 = historical behavior).
 std::vector<TaggedTokenPartitionRange>
 GetSubpartitionsBetweenBlankLinesSingleTag(
-    const TokenPartitionRange &full_range, int subtype);
+    const TokenPartitionRange &full_range, int subtype,
+    int min_blank_lines = 1);
 
 // From a range of token 'partitions', this selects sub-ranges to align.
 // 'partition_selector' decides which partitions qualify for alignment.

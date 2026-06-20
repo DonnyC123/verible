@@ -70,6 +70,12 @@ struct FormatStyle : public verible::BasicFormatStyle {
   // formatted.  Internal tests assume these are forced to kAlign.
   AlignmentPolicy port_declarations_alignment = AlignmentPolicy::kAlign;
 
+  // Control how modport port lists are formatted.  When set to kAlign, the
+  // modport port list expands one-per-line with aligned columns (mirroring a
+  // module's port declaration list).  Other values preserve the historical
+  // behavior (packed on one line when it fits, no alignment).
+  AlignmentPolicy modport_ports_alignment = AlignmentPolicy::kInferUserIntent;
+
   // Control how struct and union members are formatted.
   AlignmentPolicy struct_union_members_alignment = AlignmentPolicy::kAlign;
 
@@ -152,6 +158,13 @@ struct FormatStyle : public verible::BasicFormatStyle {
   // Split with a \n end and else clauses
   bool wrap_end_else_clauses = false;
 
+  // If true (default, upstream behavior), top-level items inside a
+  // module/interface/package body are indented by one level. When false, the
+  // body item list is kept flush-left at the enclosing unit's own indentation;
+  // nested constructs (struct members, always-block bodies, etc.) still indent
+  // normally relative to it.
+  bool indent_module_body = true;
+
   // -- Note: when adding new fields, add them in format_style_init.cc
 
   // TODO(fangism): introduce the following knobs:
@@ -189,6 +202,7 @@ struct FormatStyle : public verible::BasicFormatStyle {
 
   void ApplyToAllAlignmentPolicies(AlignmentPolicy policy) {
     port_declarations_alignment = policy;
+    modport_ports_alignment = policy;
     named_parameter_alignment = policy;
     named_port_alignment = policy;
     module_net_variable_alignment = policy;

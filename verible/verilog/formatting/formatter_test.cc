@@ -19000,6 +19000,143 @@ TEST(FormatterEndToEndTest, ParameterDeclarationsAlignIdempotent) {
   EXPECT_EQ(stream.str(), kAlreadyAligned);
 }
 
+// --modport_ports_alignment tests -----------------------------------------
+//
+// With modport_ports_alignment = kAlign, a modport's port list expands one
+// port per line and aligns into three columns (keyword / type / name),
+// mirroring a module header port list.  TF ports (import/export of
+// task/function) share the same block and columns as simple input/output
+// ports: task/function occupies the "type" column and all identifiers land in
+// one shared "name" column.
+
+// Mixed modport: input, output, import task, import function, export task,
+// export function all align into the three columns.  Simple ports leave the
+// task/function column empty so every identifier lines up.
+static constexpr FormatterTestCase kModportPortsAlignMixedCases[] = {
+    {
+        "interface foo;\n"
+        "modport master(input clk, output data, import task start, "
+        "import function get_status, export task finish, "
+        "export function compute);\n"
+        "endinterface\n",
+        "interface foo;\n"
+        "  modport master(\n"
+        "      input           clk,\n"
+        "      output          data,\n"
+        "      import task     start,\n"
+        "      import function get_status,\n"
+        "      export task     finish,\n"
+        "      export function compute\n"
+        "  );\n"
+        "endinterface\n",
+    },
+};
+
+TEST(FormatterEndToEndTest, ModportPortsAlignMixed) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.modport_ports_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kModportPortsAlignMixedCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// Simple-only modport: just input/output ports expand one-per-line with the
+// keyword padded so identifiers align ('input ' padded to match 'output').
+static constexpr FormatterTestCase kModportPortsAlignSimpleOnlyCases[] = {
+    {
+        "interface foo;\n"
+        "modport master(input clk, output data, input enable, "
+        "output ready);\n"
+        "endinterface\n",
+        "interface foo;\n"
+        "  modport master(\n"
+        "      input  clk,\n"
+        "      output data,\n"
+        "      input  enable,\n"
+        "      output ready\n"
+        "  );\n"
+        "endinterface\n",
+    },
+};
+
+TEST(FormatterEndToEndTest, ModportPortsAlignSimpleOnly) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.modport_ports_alignment = AlignmentPolicy::kAlign;
+  for (const auto &test_case : kModportPortsAlignSimpleOnlyCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// Default policy (infer): a short modport that fits stays on ONE line,
+// unchanged from today's behavior (no expansion, no alignment).
+static constexpr FormatterTestCase kModportPortsDefaultUnchangedCases[] = {
+    {
+        "interface foo;\n"
+        "modport master(output tdata, output tkeep, output tvalid, "
+        "input tready);\n"
+        "endinterface\n",
+        "interface foo;\n"
+        "  modport master(output tdata, output tkeep, output tvalid, "
+        "input tready);\n"
+        "endinterface\n",
+    },
+};
+
+TEST(FormatterEndToEndTest, ModportPortsDefaultUnchanged) {
+  FormatStyle style;
+  style.column_limit = 100;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  // Explicitly select the historical (non-aligning) policy.
+  style.modport_ports_alignment = AlignmentPolicy::kInferUserIntent;
+  for (const auto &test_case : kModportPortsDefaultUnchangedCases) {
+    std::ostringstream stream;
+    const auto status =
+        FormatVerilog(test_case.input, "<filename>", style, stream);
+    EXPECT_OK(status) << status.message();
+    EXPECT_EQ(stream.str(), test_case.expected) << "code:\n" << test_case.input;
+  }
+}
+
+// Idempotence: formatting already-aligned modport output is a no-op.
+TEST(FormatterEndToEndTest, ModportPortsAlignIdempotent) {
+  FormatStyle style;
+  style.column_limit = 64;
+  style.indentation_spaces = 2;
+  style.wrap_spaces = 4;
+  style.modport_ports_alignment = AlignmentPolicy::kAlign;
+  constexpr std::string_view kAlreadyAligned =
+      "interface foo;\n"
+      "  modport master(\n"
+      "      input           clk,\n"
+      "      output          data,\n"
+      "      import task     start,\n"
+      "      import function get_status,\n"
+      "      export task     finish,\n"
+      "      export function compute\n"
+      "  );\n"
+      "endinterface\n";
+  std::ostringstream stream;
+  const auto status =
+      FormatVerilog(kAlreadyAligned, "<filename>", style, stream);
+  EXPECT_OK(status) << status.message();
+  EXPECT_EQ(stream.str(), kAlreadyAligned);
+}
+
 // Side effect of registering package bodies for alignment: package net/variable
 // declarations now align under module_net_variable_alignment (they did not
 // before, since kPackageItemList was not a registered alignment handler).

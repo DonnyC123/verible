@@ -60,6 +60,8 @@ To pipe from stdin, use '-' as <file>.
       default: wrap;
     --module_net_variable_alignment (Format net/variable declarations:
       {align,flush-left,preserve,infer}); default: infer;
+    --modport_ports_alignment (Format modport ports:
+      {align,flush-left,preserve,infer}); default: infer;
     --named_parameter_alignment (Format named actual parameters:
       {align,flush-left,preserve,infer}); default: infer;
     --named_parameter_indentation (Indent named parameter assignments:
@@ -340,6 +342,32 @@ This also implies that previously aligned code will most likely remain aligned.
 
 Finally, if none of the above conditions hold, the formatter will leave the
 original code as-is, preserving all pre-existing spaces.
+
+### Modport Ports
+
+By default, a `modport`'s port list is packed onto a single line when it fits,
+and is never column-aligned. Setting `--modport_ports_alignment=align` makes the
+port list format like a module's port declaration list: one port per line with
+aligned columns. The direction / `import` / `export` keyword, the optional
+`task` / `function` keyword, and the port name each get their own column, so
+simple ports (which leave the `task`/`function` column empty) still line up
+their names with task/function ports.
+
+For example, with `--modport_ports_alignment=align`:
+
+```systemverilog
+modport master (
+    input           clk,
+    output          data,
+    import task     start,
+    import function get_status,
+    export task     finish,
+    export function compute
+);
+```
+
+Any value other than `align` (`flush-left`, `preserve`, `infer`, the default)
+preserves the historical single-line behavior.
 
 ### Alignment Group Boundaries
 

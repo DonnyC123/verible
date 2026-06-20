@@ -97,6 +97,9 @@ ABSL_FLAG(IndentationStyle, named_port_indentation, IndentationStyle::kWrap,
 ABSL_FLAG(AlignmentPolicy, port_declarations_alignment,
           AlignmentPolicy::kInferUserIntent,
           "Format port declarations: {align,flush-left,preserve,infer}");
+ABSL_FLAG(AlignmentPolicy, modport_ports_alignment,
+          AlignmentPolicy::kInferUserIntent,
+          "Format modport ports: {align,flush-left,preserve,infer}");
 ABSL_FLAG(AlignmentPolicy, struct_union_members_alignment,
           AlignmentPolicy::kInferUserIntent,
           "Format struct/union members: {align,flush-left,preserve,infer}");
@@ -160,6 +163,12 @@ ABSL_FLAG(bool, compact_dimensions, false,
           "closing bracket. Applies to port, net/data/variable, formal "
           "parameter, and class member declarations.");
 
+ABSL_FLAG(bool, indent_module_body, true,
+          "If true (default), items inside a module/interface/package body are "
+          "indented one level. If false, the body item list is kept flush-left "
+          "at the enclosing unit's own indentation; nested constructs still "
+          "indent normally.");
+
 // Deprecated alias for --compact_dimensions. Originally this option only
 // affected packed dimensions; it now covers unpacked dimensions too. Kept so
 // existing invocations keep working; if set, it enables --compact_dimensions.
@@ -187,6 +196,7 @@ void InitializeFromFlags(FormatStyle *style) {
   // Simply in the sequence as declared in struct FormatStyle
   STYLE_FROM_FLAG(port_declarations_indentation);
   STYLE_FROM_FLAG(port_declarations_alignment);
+  STYLE_FROM_FLAG(modport_ports_alignment);
   STYLE_FROM_FLAG(struct_union_members_alignment);
   STYLE_FROM_FLAG(named_parameter_indentation);
   STYLE_FROM_FLAG(named_parameter_alignment);
@@ -210,6 +220,7 @@ void InitializeFromFlags(FormatStyle *style) {
   STYLE_FROM_FLAG(expand_coverpoints);
   STYLE_FROM_FLAG(compact_indexing_and_selections);
   STYLE_FROM_FLAG(wrap_end_else_clauses);
+  STYLE_FROM_FLAG(indent_module_body);
   STYLE_FROM_FLAG(alignment_group_boundary);
 
 #undef STYLE_FROM_FLAG

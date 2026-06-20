@@ -1262,12 +1262,26 @@ void TreeUnwrapper::SetIndentationsAndCreatePartitions(
     // Add a level of grouping that is treated as wrapping.
     case NodeEnum::kMacroFormalParameterList:
     case NodeEnum::kForSpec:
-    case NodeEnum::kModportSimplePortsDeclaration:
-    case NodeEnum::kModportTFPortsDeclaration:
     case NodeEnum::kGateInstanceRegisterVariableList:
     case NodeEnum::kVariableDeclarationAssignmentList: {
       // Do not further indent preprocessor clauses.
       const int indent = suppress_indentation ? 0 : style_.wrap_spaces;
+      VisitIndentedSection(node, indent,
+                           PartitionPolicyEnum::kFitOnLineElseExpand);
+      break;
+    }
+    case NodeEnum::kModportSimplePortsDeclaration:
+    case NodeEnum::kModportTFPortsDeclaration: {
+      // When aligning modport ports, the enclosing kModportPortList supplies
+      // both the indentation and the tabular alignment, so each individual
+      // port declaration forms a row with no extra indentation (mirroring how
+      // kPortDeclaration rows sit under an aligned kPortDeclarationList).
+      // Otherwise, keep the historical wrapped indentation.
+      const int indent =
+          (suppress_indentation ||
+           style_.modport_ports_alignment == verible::AlignmentPolicy::kAlign)
+              ? 0
+              : style_.wrap_spaces;
       VisitIndentedSection(node, indent,
                            PartitionPolicyEnum::kFitOnLineElseExpand);
       break;
@@ -1311,13 +1325,25 @@ void TreeUnwrapper::SetIndentationsAndCreatePartitions(
     case NodeEnum::kCaseInsideItemList:
     case NodeEnum::kGenerateCaseItemList:
     case NodeEnum::kClassItems:
-    case NodeEnum::kModuleItemList:
     case NodeEnum::kGenerateItemList:
-    case NodeEnum::kPackageItemList:
     case NodeEnum::kDistributionItemList:
     case NodeEnum::kEnumNameList:
     case NodeEnum::kStructUnionMemberList: {
       const int indent = suppress_indentation ? 0 : style_.indentation_spaces;
+      VisitIndentedSection(node, indent,
+                           PartitionPolicyEnum::kTabularAlignment);
+      break;
+    }
+
+    case NodeEnum::kModuleItemList:
+    case NodeEnum::kPackageItemList: {
+      // Optionally keep the module/interface/package body flush-left with the
+      // enclosing keyword instead of indenting one level
+      // (--indent_module_body=false). Nested constructs still indent relative
+      // to this level.
+      const int indent = (suppress_indentation || !style_.indent_module_body)
+                             ? 0
+                             : style_.indentation_spaces;
       VisitIndentedSection(node, indent,
                            PartitionPolicyEnum::kTabularAlignment);
       break;
@@ -1344,6 +1370,25 @@ void TreeUnwrapper::SetIndentationsAndCreatePartitions(
       break;
     }
 
+    case NodeEnum::kModportPortList: {
+      if (style_.modport_ports_alignment == verible::AlignmentPolicy::kAlign) {
+        // Expand one-per-line and align columns, like a module port list.
+        // The per-port declarations are wrapped one extra level below
+        // (see kModportSimplePortsDeclaration / kModportTFPortsDeclaration),
+        // so this list partition supplies the indentation and the alignment.
+        // Follow the same indent/wrap choice as module port declarations.
+        const int indent =
+            suppress_indentation ? 0 : style_.PortDeclarationsIndentation();
+        VisitIndentedSection(node, indent,
+                             PartitionPolicyEnum::kTabularAlignment);
+      } else {
+        // Historical behavior: leave it to the per-port declarations to form
+        // the (fit-on-line-else-expand) partitions, packed on one line when
+        // they fit.
+        TraverseChildren(node);
+      }
+      break;
+    }
     case NodeEnum::kPortDeclarationList: {
       if (Context().IsInside(NodeEnum::kPortDeclarationList)) {
         // This "recursion" can occur when there are preprocessing conditional
@@ -3090,6 +3135,7 @@ void TreeUnwrapper::ReshapeTokenPartitions(
     case NodeEnum::kPortActualList:
     case NodeEnum::kPortDeclarationList:
     case NodeEnum::kPortList:
+    case NodeEnum::kModportPortList:
     case NodeEnum::kVariableDeclarationAssignmentList:
     case NodeEnum::kMacroFormalParameterList: {
       AttachSeparatorsToListElementPartitions(&partition);

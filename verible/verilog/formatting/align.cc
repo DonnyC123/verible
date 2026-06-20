@@ -137,6 +137,14 @@ static bool BlankLinesBreakGroups(AlignmentGroupBoundary b) {
          b == AlignmentGroupBoundary::kBlankLinesAndSeparatorComments;
 }
 
+// Minimum number of consecutive blank lines required to break an alignment
+// group for the given boundary setting. Two for `double-blank-lines`, one
+// otherwise (the historical behavior). Used both by the module-item path and
+// by the per-construct blank-line splitter (ports, struct members, etc.).
+static int MinBlankLinesForBoundary(AlignmentGroupBoundary b) {
+  return b == AlignmentGroupBoundary::kDoubleBlankLines ? 2 : 1;
+}
+
 static bool SeparatorCommentsBreakGroups(AlignmentGroupBoundary b) {
   return b == AlignmentGroupBoundary::kSeparatorComments ||
          b == AlignmentGroupBoundary::kBlankLinesAndSeparatorComments;
@@ -564,6 +572,86 @@ class PortDeclarationColumnSchemaScanner : public VerilogColumnSchemaScanner {
   verible::ColumnPositionTree *current_dimensions_group_ = nullptr;
 };
 
+// This class marks up token-subranges in modport ports for alignment.
+// It handles both simple modport ports (e.g. "input clk") and modport
+// task/function ("TF") ports (e.g. "import task start",
+// "export function get_status").  Three columns are reserved per row at fixed
+// relative paths so that simple and TF ports share the same column scheme:
+//   {0} keyword:  the direction (input/output/inout/ref) or import/export leaf
+//   {1} type:     the task/function keyword (TF ports only; empty for simple)
+//   {2} name:     the port identifier
+// Using explicit, identical paths for every row makes the names land in the
+// same column regardless of how deep the identifier sits in its subtree.
+class ModportPortColumnSchemaScanner : public VerilogColumnSchemaScanner {
+ public:
+  explicit ModportPortColumnSchemaScanner(const FormatStyle &style)
+      : VerilogColumnSchemaScanner(style) {}
+
+ protected:
+  // Fixed relative paths for the three columns, shared by all rows.
+  static const SyntaxTreePath &KeywordPath() {
+    static const SyntaxTreePath kPath{0};
+    return kPath;
+  }
+  static const SyntaxTreePath &TypePath() {
+    static const SyntaxTreePath kPath{1};
+    return kPath;
+  }
+  static const SyntaxTreePath &NamePath() {
+    static const SyntaxTreePath kPath{2};
+    return kPath;
+  }
+
+  void Visit(const SyntaxTreeNode &node) final {
+    auto tag = NodeEnum(node.Tag().tag);
+    VLOG(2) << __FUNCTION__ << ", node: " << tag << " at "
+            << TreePathFormatter(Path());
+    TreeContextPathVisitor::Visit(node);
+    VLOG(2) << __FUNCTION__ << ", leaving node: " << tag;
+  }
+
+  void Visit(const SyntaxTreeLeaf &leaf) final {
+    VLOG(2) << __FUNCTION__ << ", leaf: " << leaf.get() << " at "
+            << TreePathFormatter(Path());
+    const int tag = leaf.get().token_enum();
+    switch (tag) {
+      // Column 1: port direction / import-export keyword.
+      case verilog_tokentype::TK_input:
+      case verilog_tokentype::TK_output:
+      case verilog_tokentype::TK_inout:
+      case verilog_tokentype::TK_ref:
+      case verilog_tokentype::TK_import:
+      case verilog_tokentype::TK_export:
+        ReserveNewColumn(leaf, FlushLeft, KeywordPath());
+        break;
+      // Column 2: task/function keyword (TF ports only).
+      case verilog_tokentype::TK_task:
+      case verilog_tokentype::TK_function:
+        ReserveNewColumn(leaf, FlushLeft, TypePath());
+        break;
+      // Column 3: port identifier.
+      case verilog_tokentype::SymbolIdentifier:
+        // Simple port: identifier directly under kModportSimplePort.
+        // TF port with prototype: identifier under kUnqualifiedId inside the
+        // task/function header.
+        // Bare TF port (`import c` / `export c`, no task/function keyword):
+        // identifier is a direct child of kModportTFPortsDeclaration. Without
+        // this case the identifier gets no column and alignment crashes on a
+        // must-wrap (align.h CHECK); here it lands in the name column with an
+        // empty type column, aligning like every other row.
+        if (Context().DirectParentIs(NodeEnum::kModportSimplePort) ||
+            Context().DirectParentIs(NodeEnum::kUnqualifiedId) ||
+            Context().DirectParentIs(NodeEnum::kModportTFPortsDeclaration)) {
+          ReserveNewColumn(leaf, FlushLeft, NamePath());
+        }
+        break;
+      default:
+        break;
+    }
+    VLOG(2) << __FUNCTION__ << ", leaving leaf: " << leaf.get();
+  }
+};
+
 // This class marks up token-subranges in struct/union members for alignment.
 // e.g. bit [31:0] member_name;
 class StructUnionMemberColumnSchemaScanner : public VerilogColumnSchemaScanner {
@@ -652,6 +740,7 @@ enum class AlignableSyntaxSubtype {
   kParameterDeclaration,
   kModuleParameterDeclaration,
   kPortDeclaration,
+  kModportPort,
   kStructUnionMember,
   kDataDeclaration,  // net/variable declarations
   kClassMemberVariables,
@@ -1456,10 +1545,10 @@ class DistItemColumnSchemaScanner : public VerilogColumnSchemaScanner {
 
 static std::function<
     std::vector<TaggedTokenPartitionRange>(const TokenPartitionRange &)>
-PartitionBetweenBlankLines(AlignableSyntaxSubtype subtype) {
-  return [subtype](const TokenPartitionRange &range) {
+PartitionBetweenBlankLines(AlignableSyntaxSubtype subtype, int min_blank_lines) {
+  return [subtype, min_blank_lines](const TokenPartitionRange &range) {
     return verible::GetSubpartitionsBetweenBlankLinesSingleTag(
-        range, static_cast<int>(subtype));
+        range, static_cast<int>(subtype), min_blank_lines);
   };
 }
 
@@ -1568,6 +1657,11 @@ static const AlignmentHandlerMapType &AlignmentHandlerLibrary() {
             PortDeclarationColumnSchemaScanner>(non_tree_column_scanner),
         function_from_pointer_to_member(
             &FormatStyle::port_declarations_alignment)}},
+      {AlignableSyntaxSubtype::kModportPort,
+       {UnstyledAlignmentCellScannerGenerator<ModportPortColumnSchemaScanner>(
+            non_tree_column_scanner),
+        function_from_pointer_to_member(
+            &FormatStyle::modport_ports_alignment)}},
       {AlignableSyntaxSubtype::kStructUnionMember,
        {UnstyledAlignmentCellScannerGenerator<
             StructUnionMemberColumnSchemaScanner>(non_tree_column_scanner),
@@ -1651,14 +1745,27 @@ using AlignSyntaxGroupsFunction =
 static std::vector<AlignablePartitionGroup> AlignPortDeclarations(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
-      PartitionBetweenBlankLines(AlignableSyntaxSubtype::kPortDeclaration),
+      PartitionBetweenBlankLines(
+          AlignableSyntaxSubtype::kPortDeclaration,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
       &IgnoreWithinPortDeclarationPartitionGroup, full_range, vstyle);
+}
+
+static std::vector<AlignablePartitionGroup> AlignModportPorts(
+    const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
+  return ExtractAlignablePartitionGroups(
+      PartitionBetweenBlankLines(
+          AlignableSyntaxSubtype::kModportPort,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
+      &IgnoreCommentsAndPreprocessingDirectives, full_range, vstyle);
 }
 
 static std::vector<AlignablePartitionGroup> AlignStructUnionMembers(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
-      PartitionBetweenBlankLines(AlignableSyntaxSubtype::kStructUnionMember),
+      PartitionBetweenBlankLines(
+          AlignableSyntaxSubtype::kStructUnionMember,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
       &IgnoreWithinStructUnionMemberPartitionGroup, full_range, vstyle);
 }
 
@@ -1666,14 +1773,17 @@ static std::vector<AlignablePartitionGroup> AlignActualNamedParameters(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
       PartitionBetweenBlankLines(
-          AlignableSyntaxSubtype::kNamedActualParameters),
+          AlignableSyntaxSubtype::kNamedActualParameters,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
       &IgnoreWithinActualNamedParameterPartitionGroup, full_range, vstyle);
 }
 
 static std::vector<AlignablePartitionGroup> AlignActualNamedPorts(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
-      PartitionBetweenBlankLines(AlignableSyntaxSubtype::kNamedActualPorts),
+      PartitionBetweenBlankLines(
+          AlignableSyntaxSubtype::kNamedActualPorts,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
       &IgnoreWithinActualNamedPortPartitionGroup, full_range, vstyle);
 }
 
@@ -1692,10 +1802,7 @@ ExtractAlignablePartitionGroupsWithBoundary(
   // Pre-split at blank lines, then apply grouping to each sub-range.
   std::vector<AlignablePartitionGroup> all_groups;
   const int min_blank_lines =
-      (vstyle.alignment_group_boundary ==
-       AlignmentGroupBoundary::kDoubleBlankLines)
-          ? 2
-          : 1;
+      MinBlankLinesForBoundary(vstyle.alignment_group_boundary);
   const auto sub_ranges =
       verible::GetSubpartitionsBetweenBlankLines(full_range, min_blank_lines);
   for (const auto &sub_range : sub_ranges) {
@@ -1736,21 +1843,27 @@ static std::vector<AlignablePartitionGroup> AlignClassItems(
 static std::vector<AlignablePartitionGroup> AlignCaseItems(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
-      PartitionBetweenBlankLines(AlignableSyntaxSubtype::kCaseLikeItems),
+      PartitionBetweenBlankLines(
+          AlignableSyntaxSubtype::kCaseLikeItems,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
       &IgnoreMultilineCaseStatements, full_range, vstyle);
 }
 
 static std::vector<AlignablePartitionGroup> AlignEnumItems(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
-      PartitionBetweenBlankLines(AlignableSyntaxSubtype::kEnumListAssignment),
+      PartitionBetweenBlankLines(
+          AlignableSyntaxSubtype::kEnumListAssignment,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
       &IgnoreCommentsAndPreprocessingDirectives, full_range, vstyle);
 }
 
 static std::vector<AlignablePartitionGroup> AlignParameterDeclarations(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
-      PartitionBetweenBlankLines(AlignableSyntaxSubtype::kParameterDeclaration),
+      PartitionBetweenBlankLines(
+          AlignableSyntaxSubtype::kParameterDeclaration,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
       &IgnoreWithinPortDeclarationPartitionGroup, full_range, vstyle);
 }
 
@@ -1767,7 +1880,9 @@ static std::vector<AlignablePartitionGroup> AlignStatements(
 static std::vector<AlignablePartitionGroup> AlignDistItems(
     const TokenPartitionRange &full_range, const FormatStyle &vstyle) {
   return ExtractAlignablePartitionGroups(
-      PartitionBetweenBlankLines(AlignableSyntaxSubtype::kDistItem),
+      PartitionBetweenBlankLines(
+          AlignableSyntaxSubtype::kDistItem,
+          MinBlankLinesForBoundary(vstyle.alignment_group_boundary)),
       &IgnoreCommentsAndPreprocessingDirectives, full_range, vstyle);
 }
 
@@ -1790,6 +1905,7 @@ void TabularAlignTokenPartitions(const FormatStyle &style,
       new std::map<NodeEnum, AlignSyntaxGroupsFunction>{
           {NodeEnum::kPortDeclarationList, &AlignPortDeclarations},
           {NodeEnum::kPortList, &AlignPortDeclarations},
+          {NodeEnum::kModportPortList, &AlignModportPorts},
           {NodeEnum::kStructUnionMemberList, &AlignStructUnionMembers},
           {NodeEnum::kActualParameterByNameList, &AlignActualNamedParameters},
           {NodeEnum::kPortActualList, &AlignActualNamedPorts},
